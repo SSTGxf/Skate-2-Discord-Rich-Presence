@@ -1,0 +1,38 @@
+name: Windows x64
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -A x64
+      - run: cmake --build build --config Release
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - run: cmake --install build --config Release --prefix package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SkatePresence-win64
+          path: package/
+          if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SkatePresence-win64
+          path: package
+      - run: Compress-Archive package/* SkatePresence-win64.zip
+      - run: gh release create "$env:GITHUB_REF_NAME" SkatePresence-win64.zip --repo "$env:GITHUB_REPOSITORY" --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
