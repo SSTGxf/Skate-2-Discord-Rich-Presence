@@ -6,10 +6,7 @@
 #include <iostream>
 #include <chrono>
 #include <memory>
-#ifdef SOCIAL
-#define DISCORDPP_IMPLEMENTATION
-#include <discordpp.h>
-#endif
+
 namespace fs = std::filesystem;
 using namespace std;
 constexpr unsigned long long app = 1587514582119882785ULL;
@@ -64,32 +61,11 @@ unsigned detect(fs::path dir,uint64_t birth) {
     FindClose(search);
     return result;
 }
-#ifdef SOCIAL
-struct Discord {
-    discordpp::Client client;
-    Discord(){client.SetApplicationId(app);}
-    void pump(){discordpp::RunCallbacks();}
-    bool send(DWORD,string s,uint64_t start,bool art){
-        discordpp::Activity a;
-        a.SetType(discordpp::ActivityTypes::Playing);
-        a.SetName("Skate 2 Recomp");
-        a.SetDetails(s);
-        discordpp::ActivityTimestamps ts;
-        ts.SetStart(start);
-        a.SetTimestamps(ts);
-        if(art){discordpp::ActivityAssets assets; assets.SetLargeImage("skate2"); a.SetAssets(assets);}
-        client.UpdateRichPresence(a,[](discordpp::ClientResult r){
-            cout<<(r.Successful()?"Discord acknowledged":"Discord unavailable")<<endl;
-        });
-        return true;
-    }
-    ~Discord(){client.ClearRichPresence();pump();}
-};
-#else
+
 struct Discord {
     HANDLE pipe=INVALID_HANDLE_VALUE;
     unsigned nonce=0;
-    bool active=false;
+    bool active=false, acknowledged=false;
     void reset(){
         if(pipe!=INVALID_HANDLE_VALUE) CloseHandle(pipe);
         pipe=INVALID_HANDLE_VALUE;
@@ -121,7 +97,10 @@ struct Discord {
             if(h[0]==1){
                 if(body.find("\"ERROR\"")!=string::npos){cerr<<"Discord rejected activity\n"; reset();return;}
                 if(body.find("\"READY\"")!=string::npos) active=true;
-                if(body.find("\"SET_ACTIVITY\"")!=string::npos) cout<<"Discord acknowledged"<<endl;
+                if(body.find("\"SET_ACTIVITY\"")!=string::npos) {
+                    acknowledged=true;
+                    cout<<"Discord acknowledged"<<endl;
+                }
             }
         }
     }
@@ -147,7 +126,7 @@ struct Discord {
     }
     ~Discord(){if(active) publish("null");reset();}
 };
-#endif
+
 
 atomic_bool done=false;
 BOOL WINAPI stop(DWORD){done=true;return TRUE;}
@@ -163,6 +142,7 @@ void session(DWORD pid,bool probe){
        !GetProcessTimes(process.h,&birth,&x,&y,&z)) return;
     auto dir=fs::path(path).parent_path();
     if(!fs::exists(dir/L"rexruntime.dll")) return;
+    cout<<"Attached to skate2.exe PID "<<pid<<endl;
     auto start=ticks(birth)/10000000-11644473600ULL;
     unsigned dx=0;
     unique_ptr<Discord> client;
@@ -171,6 +151,7 @@ void session(DWORD pid,bool probe){
     for(int i=0;!done && WaitForSingleObject(process.h,0)==WAIT_TIMEOUT;++i){
         if(i%4==0){
             if(!setting(L"Enabled",1)){
+                if(client) cout<<"Presence disabled"<<endl;
                 client.reset();last.clear();next=0;
                 if(probe) return;
             } else {
@@ -188,12 +169,21 @@ void session(DWORD pid,bool probe){
                 }
             }
         }
-        if(client) client->pump();
+        if(client){
+            client->pump();
+            if(!client->active && !last.empty()){last.clear();next=GetTickCount64()+2000;}
+        }
         if(WaitForSingleObject(process.h,250)!=WAIT_TIMEOUT) break;
     }
 }
 int wmain(int argc,wchar_t** argv) try {
     wstring arg=argc>1?argv[1]:L"";
+    if(arg==L"--check"){
+        Discord d;
+        if(!d.send(0,"Checking presence",time(nullptr),false)) return 4;
+        for(int i=0;i<50&&!d.acknowledged;i++){Sleep(100);d.pump();}
+        return d.acknowledged?0:5;
+    }
     if(arg==L"--test"){
         using namespace skate;
         Publisher pub;
