@@ -1,0 +1,7 @@
+/build*/
+/sdk*/
+*.zip
+*.dll
+*.exe
+*.log
+.vs/
